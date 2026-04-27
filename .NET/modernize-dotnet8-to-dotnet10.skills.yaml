@@ -1,0 +1,105 @@
+name: modernize-dotnet8-to-dotnet10
+displayName: Upgrade .NET 8 to .NET 10 (CMS 13 Prerequisite)
+description: >
+Upgrades an ASP.NET Core solution from .NET 8 to .NET 10 as a
+prerequisite for Optimizely CMS 13. This skill performs a
+framework-only upgrade, resolving runtime and API compatibility
+issues without refactoring business logic or CMS code.
+
+appliesTo:
+languages: [csharp]
+frameworks: [aspnetcore]
+runtime: dotnet
+
+sourceGuidance:
+
+- https://learn.microsoft.com/dotnet/core/whats-new/dotnet-10
+- https://docs.developers.optimizely.com/content-management-system/v13.0.0-CMS/docs/upgrade-to-cms-13
+
+guardrails:
+
+- Do not modify business or domain logic
+- Do not upgrade Optimizely CMS packages
+- Framework upgrade only: .NET runtime and BCL compatibility
+- Prefer minimal fixes over refactoring
+- Stop immediately if restore or build fails
+
+tasks:
+
+# =========================================================
+
+# Phase A — Environment & Baseline Validation (READ-ONLY)
+
+# =========================================================
+
+- validate-current-target-framework:
+  expected: net8.0
+
+- validate-dotnet10-sdk-installed
+
+- analyze-global-json
+
+- analyze-runtime-dependencies:
+  scope: - NuGet packages - Runtime-only deps - Platform-specific APIs
+
+# =========================================================
+
+# Phase B — Target Framework Upgrade
+
+# =========================================================
+
+- upgrade-target-framework:
+  from: net8.0
+  to: net10.0
+  files: - "\*.csproj"
+
+- update-or-remove-global-json:
+  strategy: align-with-dotnet10
+
+# =========================================================
+
+# Phase C — Restore & Compatibility Scan
+
+# =========================================================
+
+- restore-nuget-packages
+
+- detect-framework-incompatibilities:
+  categories: - Removed APIs - Obsoleted APIs - Analyzer warnings elevated to errors
+
+# =========================================================
+
+# Phase D — Minimal Fixes for .NET 10 Compatibility
+
+# =========================================================
+
+- fix-runtime-breaking-changes:
+  scope: - BCL removals - ASP.NET Core hosting changes
+  strategy: minimal
+
+- suppress-or-fix-obsolete-warnings:
+  policy: - Fix when simple - Suppress with TODO when non-blocking
+
+# =========================================================
+
+# Phase E — Build & Runtime Validation
+
+# =========================================================
+
+- dotnet-build:
+  configuration: Release
+  expect:
+  errors: 0
+
+- dotnet-run-smoke-test:
+  conditions: - Application starts - No runtime exceptions on startup
+
+# =========================================================
+
+# Phase F — Documentation & Handoff
+
+# =========================================================
+
+- generate-dotnet10-upgrade-summary:
+  output: DOTNET10-UPGRADE.md
+  include: - TargetFramework change - Packages with compatibility updates - Known warnings - CMS 13 readiness statement
