@@ -1,105 +1,190 @@
-name: modernize-dotnet8-to-dotnet10
+as name: modernize-dotnet8-to-dotnet10
 displayName: Upgrade .NET 8 to .NET 10 (CMS 13 Prerequisite)
 description: >
-Upgrades an ASP.NET Core solution from .NET 8 to .NET 10 as a
-prerequisite for Optimizely CMS 13. This skill performs a
-framework-only upgrade, resolving runtime and API compatibility
-issues without refactoring business logic or CMS code.
+  Upgrades an ASP.NET Core solution from .NET 8 to .NET 10 as a
+  prerequisite for Optimizely CMS 13. This skill performs a
+  framework-only upgrade, updating the target framework, SDK alignment,
+  and runtime/BCL compatibility. Business logic, domain logic, and
+  Optimizely CMS code and packages are not modified.
 
 appliesTo:
-languages: [csharp]
-frameworks: [aspnetcore]
-runtime: dotnet
+  languages: [csharp]
+  frameworks: [aspnetcore]
+  runtime: dotnet
 
 sourceGuidance:
-
-- https://learn.microsoft.com/dotnet/core/whats-new/dotnet-10
-- https://docs.developers.optimizely.com/content-management-system/v13.0.0-CMS/docs/upgrade-to-cms-13
+  - https://learn.microsoft.com/dotnet/core/whats-new/dotnet-10
+  - https://learn.microsoft.com/dotnet/core/compatibility/
+  - https://docs.developers.optimizely.com/content-management-system/v13.0.0-CMS/docs/upgrade-to-cms-13
 
 guardrails:
-
-- Do not modify business or domain logic
-- Do not upgrade Optimizely CMS packages
-- Framework upgrade only: .NET runtime and BCL compatibility
-- Prefer minimal fixes over refactoring
-- Stop immediately if restore or build fails
+  - Do not modify business, domain, or application logic
+  - Do not upgrade Optimizely CMS packages
+  - Framework-only upgrade: runtime, SDK, and BCL compatibility
+  - Prefer minimal, localized fixes over refactoring
+  - Do not suppress errors that indicate runtime incompatibility
+  - Stop immediately if restore or build fails
 
 tasks:
+  # =========================================================
+  # Phase A — Environment & Baseline Validation (READ‑ONLY)
+  # =========================================================
 
-# =========================================================
+  - id: validate-current-target-framework
+    description: Validate that the solution currently targets .NET 8
+    enforcement:
+      expected:
+        targetFramework: net8.0
+    failIf:
+      - TargetFramework is not net8.0
 
-# Phase A — Environment & Baseline Validation (READ-ONLY)
+  - id: validate-dotnet10-sdk-installed
+    description: Verify .NET 10 SDK is installed on the machine
+    enforcement:
+      required:
+        sdkVersion: "10.x"
+    failIf:
+      - dotnet --list-sdks does not report a .NET 10 SDK
+    onFailure:
+      action: stop
+      message: >
+        .NET 10 SDK is not installed. Install the SDK before continuing.
 
-# =========================================================
+  - id: analyze-global-json
+    description: Analyze global.json for SDK pinning
+    enforcement:
+      rules:
+        - Detect pinned SDK version
+        - Identify rollForward settings
+    output:
+      record:
+        - pinnedSdkVersion
+        - rollForwardPolicy
 
-- validate-current-target-framework:
-  expected: net8.0
+  - id: analyze-runtime-dependencies
+    description: Analyze runtime and framework dependencies for compatibility risks
+    scope:
+      - NuGet packages
+      - Runtime-only dependencies
+      - Platform-specific APIs
+    enforcement:
+      requiredActions:
+        - Identify dependencies with known .NET 10 breaking changes
+        - Flag analyzers that may elevate warnings to errors
 
-- validate-dotnet10-sdk-installed
+  # =========================================================
+  # Phase B — Target Framework Upgrade
+  # =========================================================
 
-- analyze-global-json
+  - id: upgrade-target-framework
+    description: Update project files to target .NET 10
+    enforcement:
+      rules:
+        - Update TargetFramework:
+            from: net8.0
+            to: net10.0
+        - Apply changes to:
+            - "*.csproj"
+    failIf:
+      - Any project continues to target net8.0
 
-- analyze-runtime-dependencies:
-  scope: - NuGet packages - Runtime-only deps - Platform-specific APIs
+  - id: update-or-remove-global-json
+    description: Align global.json to .NET 10 SDK
+    enforcement:
+      strategy: align-with-dotnet10
+      rules:
+        - Update SDK version to a stable .NET 10 SDK
+        - Remove preview pinning if present
+    failIf:
+      - global.json pins an incompatible SDK version
 
-# =========================================================
+  # =========================================================
+  # Phase C — Restore & Compatibility Scan
+  # =========================================================
 
-# Phase B — Target Framework Upgrade
+  - id: restore-nuget-packages
+    description: Restore NuGet packages under net10.0
+    enforcement:
+      command: dotnet restore
+    failIf:
+      - Restore fails
 
-# =========================================================
+  - id: detect-framework-incompatibilities
+    description: Detect .NET 10 framework incompatibilities
+    enforcement:
+      categories:
+        - Removed APIs
+        - Obsoleted APIs
+        - Analyzer warnings promoted to errors
+    output:
+      record:
+        - incompatibleApis
+        - obsoletionWarnings
 
-- upgrade-target-framework:
-  from: net8.0
-  to: net10.0
-  files: - "\*.csproj"
+  # =========================================================
+  # Phase D — Minimal Fixes for .NET 10 Compatibility
+  # =========================================================
 
-- update-or-remove-global-json:
-  strategy: align-with-dotnet10
+  - id: fix-runtime-breaking-changes
+    description: Apply minimal fixes for .NET 10 runtime breaking changes
+    enforcement:
+      scope:
+        - BCL removals
+        - ASP.NET Core hosting changes
+      strategy: minimal
+    rules:
+      - Replace removed APIs with recommended alternatives
+      - Update hosting or startup APIs only when required
+    failIf:
+      - Fix requires refactoring business or CMS logic
 
-# =========================================================
+  - id: suppress-or-fix-obsolete-warnings
+    description: Handle obsolete API warnings
+    enforcement:
+      policy:
+        - Fix when change is trivial and localized
+        - Suppress with TODO comment referencing .NET 10 when non-blocking
+    failIf:
+      - Obsolete APIs cause build failures
 
-# Phase C — Restore & Compatibility Scan
+  # =========================================================
+  # Phase E — Build & Runtime Validation
+  # =========================================================
 
-# =========================================================
+  - id: dotnet-build
+    description: Build solution under .NET 10
+    enforcement:
+      command: dotnet build
+      configuration: Release
+      expect:
+        errors: 0
+    failIf:
+      - Build fails
 
-- restore-nuget-packages
+  - id: dotnet-run-smoke-test
+    description: Validate application startup under .NET 10
+    enforcement:
+      conditions:
+        - Application starts successfully
+        - No runtime exceptions during startup
+    failIf:
+      - Application fails to start
+      - Runtime exceptions occur during startup
 
-- detect-framework-incompatibilities:
-  categories: - Removed APIs - Obsoleted APIs - Analyzer warnings elevated to errors
+  # =========================================================
+  # Phase F — Documentation & Handoff
+  # =========================================================
 
-# =========================================================
-
-# Phase D — Minimal Fixes for .NET 10 Compatibility
-
-# =========================================================
-
-- fix-runtime-breaking-changes:
-  scope: - BCL removals - ASP.NET Core hosting changes
-  strategy: minimal
-
-- suppress-or-fix-obsolete-warnings:
-  policy: - Fix when simple - Suppress with TODO when non-blocking
-
-# =========================================================
-
-# Phase E — Build & Runtime Validation
-
-# =========================================================
-
-- dotnet-build:
-  configuration: Release
-  expect:
-  errors: 0
-
-- dotnet-run-smoke-test:
-  conditions: - Application starts - No runtime exceptions on startup
-
-# =========================================================
-
-# Phase F — Documentation & Handoff
-
-# =========================================================
-
-- generate-dotnet10-upgrade-summary:
-  output: DOTNET10-UPGRADE.md
-  include: - TargetFramework change - Packages with compatibility updates - Known warnings - CMS 13 readiness statement
+  - id: generate-dotnet10-upgrade-summary
+    description: Generate .NET 10 upgrade documentation
+    enforcement:
+      outputFile: DOTNET10-UPGRADE.md
+      mustDocument:
+        - TargetFramework changes (net8.0 → net10.0)
+        - global.json SDK alignment
+        - Framework or runtime compatibility fixes
+        - Known warnings or suppressions
+        - Statement confirming CMS 13 prerequisite readiness
+    failIf:
+      - DOTNET10-UPGRADE.md does not exist
+      - Required documentation sections are missing
